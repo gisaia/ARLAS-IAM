@@ -27,12 +27,17 @@ import io.arlas.commons.config.ArlasAuthConfiguration;
 import io.arlas.filter.impl.AbstractPolicyEnforcer;
 import io.arlas.iam.core.AuthService;
 import io.dropwizard.hibernate.UnitOfWork;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.core.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import jakarta.annotation.Priority;
 import jakarta.ws.rs.Priorities;
 import jakarta.ws.rs.ext.Provider;
+
+import java.io.IOException;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Map;
@@ -48,11 +53,35 @@ import static io.arlas.commons.rest.utils.ServerConstants.ARLAS_API_KEY;
 public class ArlasPolicyEnforcer extends AbstractPolicyEnforcer {
     private final Logger LOGGER = LoggerFactory.getLogger(ArlasPolicyEnforcer.class);
     private final AuthService authService;
+    @Context
+    private HttpServletRequest request;
 
     public ArlasPolicyEnforcer(AuthService authService, ArlasAuthConfiguration conf, BaseCacheManager cacheManager) {
         this.authConf = conf;
         this.authService = authService;
         this.cacheManager = cacheManager;
+    }
+
+    @Override
+    public void filter(ContainerRequestContext ctx) throws IOException {
+        String path = ctx.getUriInfo().getPath();
+        if (path.equals("auth")) {
+            String targetPath = ctx.getHeaderString("X-Forwarded-Uri");
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("==============  Applying forward auth");
+                LOGGER.debug("Calling filter for : {} {}", ctx.getHeaderString("X-Forwarded-Method"), targetPath);
+            }
+            int q = targetPath.indexOf("?");
+            String pathWithoutQueryParams = q == -1 ? targetPath : targetPath.substring(0, q);
+            // in forward auth context, we check the full path
+            filter(ctx, ctx.getHeaderString("X-Forwarded-Method"), pathWithoutQueryParams, pathWithoutQueryParams);
+        } else {
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("============== Ignoring forward auth");
+                LOGGER.debug("Calling filter for : {} {} (path={})", ctx.getMethod(), request.getRequestURI(), path);
+            }
+            filter(ctx, ctx.getMethod(), path, request.getRequestURI());
+        }
     }
 
     @Override
